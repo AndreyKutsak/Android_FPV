@@ -1,0 +1,11 @@
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/ink_soft">
+    <item>
+        <inset android:insetLeft="4dp" android:insetRight="4dp" android:insetTop="6dp" android:insetBottom="6dp">
+            <shape>
+                <solid android:color="@color/lcd" />
+                <stroke android:width="2dp" android:color="@color/ink" />
+                <corners android:radius="2dp" />
+            </shape>
+        </inset>
+    </item>
+</ripple>

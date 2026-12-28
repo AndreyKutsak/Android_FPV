@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wake_hint">Торкнись двічі, щоб повернутися</string>
+    <string name="address_wifi">Порожньо: знайти самому</string>
+    <string name="address_internet">Наприклад, 100.101.102.103</string>
+    <string name="address_needed">Впиши адресу Tailscale, яку показує екран ПК</string>
+
+    <!-- Same look as the PC page: the Boxer's own monochrome screen -->
+    <color name="lcd">#C9D2CE</color>
+    <color name="ink">#17211F</color>
+    <color name="ink_soft">#4D5955</color>
+    <color name="alarm">#B3261E</color>
+
+    <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/lcd</item>
+        <item name="android:colorAccent">@color/ink</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:textColorSecondary">@color/ink_soft</item>
+        <item name="android:statusBarColor">@color/ink</item>
+        <item name="android:navigationBarColor">@color/ink</item>
+    </style>
+    <style name="Button" parent="@android:style/Widget.Material.Button">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/lcd</item>
+        <item name="android:backgroundTint">@color/ink</item>
+    </style>
+    <style name="Button.Outline">
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:background">@drawable/outline</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+    <style name="Label">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginEnd">14dp</item>
+        <item name="android:textColor">@color/ink_soft</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+    <style name="Value">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_columnWeight">1</item>
+        <item name="android:layout_marginBottom">6dp</item>
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+</resources>

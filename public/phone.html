@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Телефон на борту</title>
+<style>
+:root {
+  --lcd: #c9d2ce;       /* backlit Boxer screen */
+  --ink: #17211f;
+  --ink-soft: #56625e;
+  --alarm: #b3261e;
+}
+* { box-sizing: border-box; margin: 0; }
+body {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  background: #000;
+  color: var(--ink);
+  font: 500 16px/1.35 Bahnschrift, Roboto, 'Segoe UI', sans-serif;
+}
+video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+main { background: var(--lcd); padding: 16px 16px max(16px, env(safe-area-inset-bottom)); overflow-y: auto; }
+
+dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin-bottom: 14px; }
+dt { color: var(--ink-soft); }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+dd.bad { color: var(--alarm); }
+
+.actions { display: grid; gap: 10px; }
+button, select {
+  width: 100%; min-height: 48px; padding: 0 14px;
+  border: 2px solid var(--ink); border-radius: 4px;
+  background: transparent; color: var(--ink); font: inherit;
+}
+button.main { background: var(--ink); color: var(--lcd); }
+button:focus-visible, select:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+label { display: grid; gap: 4px; color: var(--ink-soft); }
+[hidden] { display: none !important; }
+
+@media (orientation: landscape) {
+  body { grid-template: 1fr / 1fr minmax(280px, 38%); }
+}
+</style>
+</head>
+<body>
+
+<video id="preview" muted autoplay playsinline></video>
+
+<main>
+  <dl>
+    <dt>Камера</dt>     <dd id="sCamera">вимкнена</dd>
+    <dt>Комп'ютер</dt>  <dd id="sPc">не підключено</dd>
+    <dt>ESP32</dt>      <dd id="sUsb">не підключено</dd>
+    <dt>GPS</dt>        <dd id="sGps">вимкнений</dd>
+    <dt>Екран</dt>      <dd id="sScreen">може згаснути</dd>
+  </dl>
+  <div class="actions">
+    <label id="qualityLabel">Якість відео
+      <select id="quality">
+        <option value="smooth">720p, 60 кадрів: найменша затримка</option>
+        <option value="weak">480p, 30 кадрів: для слабкого зв'язку</option>
+        <option value="sharp">1080p, 30 кадрів: чіткіше, але повільніше</option>
+      </select>
+    </label>
+    <button id="usbButton">Підключити ESP32</button>
+    <button id="startButton" class="main">Почати</button>
+    <button id="stopButton" hidden>Зупинити</button>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function show(id, text, bad = false) { $(id).textContent = text; $(id).classList.toggle('bad', bad); }
+
+const QUALITY = {
+  smooth: { width: 1280, height: 720,  fps: 60, bitrate: 6_000_000 },
+  weak:   { width: 640,  height: 480,  fps: 30, bitrate: 1_200_000 },
+  sharp:  { width: 1920, height: 1080, fps: 30, bitrate: 8_000_000 },
+};
+const page = Math.random().toString(36).slice(2);
+let device = localStorage.getItem('device');
+if (!device) localStorage.setItem('device', device = Math.random().toString(36).slice(2));
+
+let running = false;
+
+// ── Camera ────────────────────────────────────────────────────────────────────
+let stream = null;
+
+async function openCamera() {
+  const q = QUALITY[$('quality').value];
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: false, // sound would hold the video back to stay in sync
+    video: {
+      facingMode: { ideal: 'environment' },
+      width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.fps },
+    },
+  });
+  const track = stream.getVideoTracks()[0];
+  track.contentHint = 'motion';
+  track.onended = () => { if (running) reopenCamera(); };
+  $('preview').srcObject = stream;
+  const { width, height, frameRate } = track.getSettings();
+  show('sCamera', `${width}×${height}, ${Math.round(frameRate)} кадрів/с`);
+}
+
+async function reopenCamera() {
+  try {
+    await openCamera();
+    await video?.sender.replaceTrack(stream.getVideoTracks()[0]);
+  } catch {
+    show('sCamera', 'зайнята іншим додатком', true);
+    setTimeout(() => { if (running) reopenCamera(); }, 1000);
+  }
+}
+
+// ── Video link: phone → PC page. The PC asks for it and asks again if it stalls ──
+let video = null;
+
+async function startVideo(session) {
+  video?.pc.close();
+  videoWork = workBefore = null;
+  const q = QUALITY[$('quality').value];
+  const pc = new RTCPeerConnection();
+  const transceiver = pc.addTransceiver(stream.getVideoTracks()[0], {
+    direction: 'sendonly',
+    streams: [stream],
+    sendEncodings: [{ maxBitrate: q.bitrate, maxFramerate: q.fps, priority: 'high', networkPriority: 'high' }],
+  });
+  // H.264 is the codec phones encode in hardware
+  const codecs = RTCRtpSender.getCapabilities('video').codecs;
+  const isH264 = (c) => c.mimeType === 'video/H264';
+  try { transceiver.setCodecPreferences([...codecs.filter(isH264), ...codecs.filter((c) => !isH264(c))]); } catch { /* default order */ }
+
+  video = { pc, session, sender: transceiver.sender };
+  pc.onicecandidate = (e) => { if (e.candidate) signal('video', session, { candidate: e.candidate }); };
+  await pc.setLocalDescription();
+  signal('video', session, { sdp: pc.localDescription });
+}
+
+// How long a frame spends on the phone: encoding and waiting to be sent
+let videoWork = null, workBefore = null;
+async function measureVideoWork() {
+  if (!video) return;
+  for (const s of (await video.pc.getStats()).values()) {
+    if (s.type !== 'outbound-rtp') continue;
+    const before = workBefore?.id === s.id && workBefore.framesEncoded <= s.framesEncoded ? workBefore : null;
+    const perItem = (time, count) => {
+      const items = s[count] - (before?.[count] ?? 0);
+      return items ? (s[time] - (before?.[time] ?? 0)) * 1000 / items : 0;
+    };
+    videoWork = perItem('totalEncodeTime', 'framesEncoded') + perItem('totalPacketSendDelay', 'packetsSent');
+    workBefore = s;
+  }
+}
+
+// ── Control link: PC server ↔ phone, commands down and telemetry up ───────────
+let control = null;
+let echo = null;
+
+async function answerControl(session, sdp) {
+  control?.pc.close();
+  const pc = new RTCPeerConnection();
+  control = { pc, session, channel: null };
+  resetCommands();
+  pc.onicecandidate = (e) => { if (e.candidate) signal('control', session, { candidate: e.candidate }); };
+  pc.ondatachannel = ({ channel }) => {
+    channel.binaryType = 'arraybuffer';
+    channel.onmessage = ({ data }) => {
+      if (typeof data === 'string') echo = { t: JSON.parse(data).t, arrived: performance.now() };
+      else onCommand(data);
+    };
+    if (control?.pc === pc) control.channel = channel;
+  };
+  await pc.setRemoteDescription(sdp);
+  await pc.setLocalDescription();
+  signal('control', session, { sdp: pc.localDescription });
+}
+
+function sendToPc(data) {
+  const channel = control?.channel;
+  if (channel?.readyState === 'open' && channel.bufferedAmount < 8192) channel.send(data);
+}
+
+// ── Commands → ESP32 ──────────────────────────────────────────────────────────
+// Old commands are dropped, never queued: silence makes the flight controller
+// run its failsafe, a burst of outdated stick positions would fly the drone.
+const MAX_DELAY_MS = 250;
+let lastSequence = 0, bestOffset = Infinity, lastCommandAt = 0;
+let commandCount = 0, commandRate = 0;
+
+// What has come from the PC since the link was set up: the PC makes the link quality of it
+const OUTAGE_MS = 300; // same value in lib/link-quality.js
+let received, heardAt, reports = 0;
+
+function resetCommands() {
+  lastSequence = 0; bestOffset = Infinity; lastCommandAt = 0;
+  received = { last: 0, count: 0, late: 0, outages: 0, outageMs: 0 }; heardAt = null;
+}
+resetCommands();
+
+function onCommand(buffer) {
+  const header = new DataView(buffer);
+  const sequence = header.getUint32(0, true);
+  const now = performance.now();
+  received.count++;
+  received.last = Math.max(received.last, sequence);
+  if (heardAt !== null && now - heardAt > OUTAGE_MS) { received.outages++; received.outageMs += now - heardAt; }
+  heardAt = now;
+
+  if (sequence <= lastSequence) return;
+  lastSequence = sequence;
+
+  // The clocks differ, so compare with the fastest delivery seen. The reference
+  // creeps up slowly to follow the clocks drifting apart.
+  const offset = now - header.getFloat64(4, true);
+  if (lastCommandAt) bestOffset += (now - lastCommandAt) * 0.0005;
+  lastCommandAt = now;
+  bestOffset = Math.min(bestOffset, offset);
+  if (offset - bestOffset > MAX_DELAY_MS) { received.late++; return; }
+
+  if (buffer.byteLength > 20) commandCount++; // shorter ones only measure the delay
+  writeUsb(new Uint8Array(buffer, 12));
+}
+
+// ── ESP32 over USB ────────────────────────────────────────────────────────────
+// Chrome has no serial drivers on Android, so the USB chip is set up by hand.
+// DTR and RTS stay off: together they reset an ESP32 DevKit.
+const USB_BAUD = 460800; // same value in esp32/src/main.cpp
+const baudBytes = [0, 8, 16, 24].map((shift) => (USB_BAUD >> shift) & 0xff);
+
+const CHIPS = [
+  { filter: { vendorId: 0x10c4 }, setup: async (d, index) => { // CP2102, CP210x
+    const out = (request, value, data) =>
+      d.controlTransferOut({ requestType: 'vendor', recipient: 'interface', request, value, index }, data);
+    await out(0x00, 1);                              // enable
+    await out(0x03, 0x0800);                         // 8N1
+    await out(0x1e, 0, new Uint8Array(baudBytes));   // baud rate
+    await out(0x07, 0x0300);                         // DTR and RTS off
+  } },
+  { filter: { vendorId: 0x1a86, productId: 0x7523 }, setup: setupCh340 },
+  { filter: { vendorId: 0x1a86, productId: 0x5523 }, setup: setupCh340 },
+  { filter: { vendorId: 0x1a86, productId: 0x55d4 }, setup: async (d, index) => { // CH9102, standard CDC
+    const communication = d.configuration.interfaces.find((i) => i.alternate.interfaceClass === 2);
+    if (communication) { index = communication.interfaceNumber; await d.claimInterface(index); }
+    const out = (request, value, data) =>
+      d.controlTransferOut({ requestType: 'class', recipient: 'interface', request, value, index }, data);
+    await out(0x20, 0, new Uint8Array([...baudBytes, 0, 0, 8])); // baud rate, 8N1
+    await out(0x22, 0);                                          // DTR and RTS off
+  } },
+];
+
+async function setupCh340(d) {
+  const out = (request, value, index) =>
+    d.controlTransferOut({ requestType: 'vendor', recipient: 'device', request, value, index });
+  await out(0xa1, 0, 0);            // init
+  await out(0x9a, 0x1312, 0xf383);  // 48 MHz / (8 × 13) = 461538 baud; bit 7: send without waiting for a full packet
+  await out(0x9a, 0x2518, 0x00c3);  // 8N1, receive and transmit on
+  await out(0xa4, 0xffff, 0);       // DTR and RTS off
+}
+
+let usb = null, usbError = null, usbHeardAt = -Infinity;
+let usbNext = null, usbWriting = false;
+
+async function openUsb(d) {
+  usbError = null;
+  try {
+    if (d.opened) await d.close(); // left over after a failure
+    await d.open();
+    if (!d.configuration) await d.selectConfiguration(1);
+    const bulk = (i, direction) => i.alternate.endpoints.find((e) => e.type === 'bulk' && e.direction === direction);
+    const data = d.configuration.interfaces.find((i) => bulk(i, 'in') && bulk(i, 'out'));
+    await d.claimInterface(data.interfaceNumber);
+    const matches = ({ filter }) => filter.vendorId === d.vendorId && (!filter.productId || filter.productId === d.productId);
+    await CHIPS.find(matches).setup(d, data.interfaceNumber);
+    usb = { device: d, input: bulk(data, 'in').endpointNumber, output: bulk(data, 'out').endpointNumber };
+    readUsb(usb);
+  } catch (e) {
+    closeUsb(e.message);
+    try { await d.close(); } catch { /* was not open */ }
+  }
+  renderStatus();
+}
+
+function closeUsb(error) { usb = null; usbNext = null; usbError = error; usbHeardAt = -Infinity; }
+
+async function readUsb(port) {
+  try {
+    while (usb === port) {
+      const { data, status } = await port.device.transferIn(port.input, 512);
+      if (status !== 'ok') throw new Error('збій передачі');
+      if (!data?.byteLength) continue;
+      usbHeardAt = performance.now();
+      sendToPc(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    }
+  } catch (e) {
+    if (usb === port) closeUsb(e.message);
+  }
+}
+
+async function writeUsb(bytes) {
+  usbNext = bytes; // a newer command replaces one still waiting
+  if (usbWriting) return;
+  usbWriting = true;
+  try {
+    while (usbNext && usb) {
+      const next = usbNext;
+      usbNext = null;
+      await usb.device.transferOut(usb.output, next);
+    }
+  } catch (e) {
+    closeUsb(e.message);
+  } finally {
+    usbWriting = false;
+  }
+}
+
+// Also runs five times a second in flight, so a USB failure heals by itself
+let usbOpening = false;
+async function openKnownUsb() {
+  if (usb || usbOpening || !navigator.usb) return;
+  usbOpening = true;
+  try {
+    const [known] = await navigator.usb.getDevices();
+    if (known && !usb) await openUsb(known);
+  } finally {
+    usbOpening = false;
+  }
+}
+navigator.usb?.addEventListener('connect', openKnownUsb);
+navigator.usb?.addEventListener('disconnect', (e) => {
+  if (usb?.device === e.device) closeUsb('кабель від\'єднано');
+});
+
+$('usbButton').onclick = async () => {
+  if (!navigator.usb) { usbError = 'цей браузер не працює з USB, відкрий сторінку в Chrome'; return renderStatus(); }
+  try {
+    const d = await navigator.usb.requestDevice({ filters: CHIPS.map((c) => c.filter) });
+    if (usb) { const old = usb.device; closeUsb(null); await old.close(); }
+    await openUsb(d);
+  } catch (e) {
+    if (e.name !== 'NotFoundError') { usbError = e.message; renderStatus(); }
+  }
+};
+
+// ── Sensors ───────────────────────────────────────────────────────────────────
+let battery = null, gps = null, gpsAt = 0, gpsError = null, homeAlt = null, attitude = null;
+
+async function startSensors() {
+  if (navigator.getBattery) battery = await navigator.getBattery();
+  homeAlt = null;
+  navigator.geolocation.watchPosition(({ coords }) => {
+    gps = coords; gpsAt = performance.now(); gpsError = null;
+    // Height is shown from the start point; GPS height above sea level is off by tens of metres
+    if (homeAlt === null && coords.altitude !== null && coords.accuracy <= 20) homeAlt = coords.altitude;
+  }, (e) => {
+    gpsError = e.code === e.PERMISSION_DENIED ? 'доступ заборонено, дозволь його в налаштуваннях сайту' : 'немає сигналу';
+  }, { enableHighAccuracy: true, maximumAge: 0 });
+
+  addEventListener('deviceorientationabsolute', (e) => { attitude = cameraAttitude(e); });
+}
+
+// Direction of the rear camera from the phone's rotation (W3C: Z-X'-Y'' angles, earth = east/north/up)
+function cameraAttitude({ alpha, beta, gamma }) {
+  if (alpha === null) return null;
+  const rad = Math.PI / 180;
+  const [cA, sA, cB, sB, cG, sG] = [alpha, beta, gamma].flatMap((a) => [Math.cos(a * rad), Math.sin(a * rad)]);
+  const toEarth = ([x, y, z]) => [
+    (cA * cG - sA * sB * sG) * x - cB * sA * y + (cA * sG + cG * sA * sB) * z,
+    (cG * sA + cA * sB * sG) * x + cA * cB * y + (sA * sG - cA * cG * sB) * z,
+    -cB * sG * x + sB * y + cB * cG * z,
+  ];
+  const turn = screen.orientation.angle * rad; // which edge of the phone is up
+  const forward = toEarth([0, 0, -1]);
+  const up      = toEarth([Math.sin(turn), Math.cos(turn), 0]);
+  const right   = toEarth([Math.cos(turn), -Math.sin(turn), 0]);
+  return {
+    heading: (Math.atan2(forward[0], forward[1]) / rad + 360) % 360,
+    pitch: Math.asin(Math.max(-1, Math.min(1, forward[2]))) / rad,
+    roll: Math.atan2(-right[2], up[2]) / rad,
+  };
+}
+
+function sendReport() {
+  const now = performance.now();
+  sendToPc(JSON.stringify({
+    n: ++reports,
+    rx: received,
+    battery: battery && { pct: Math.round(battery.level * 100), charging: battery.charging },
+    gps: gps && {
+      lat: gps.latitude, lon: gps.longitude, accuracy: gps.accuracy,
+      kmh: gps.speed === null ? null : gps.speed * 3.6,
+      height: gps.altitude === null || homeAlt === null ? null : gps.altitude - homeAlt,
+      age: now - gpsAt,
+    },
+    attitude,
+    videoWork,
+    usb: usb ? 'open' : usbError ? 'error' : 'none',
+    echo: echo && { ...echo, answered: now },
+  }));
+}
+
+// ── WebSocket: only for setting up the two links ──────────────────────────────
+let ws = null, wsOpen = false, wsRefused = null;
+let queue = Promise.resolve();
+
+function connect() {
+  if (!running) return;
+  ws = new WebSocket(`wss://${location.host}`);
+  ws.onopen = () => { wsOpen = true; ws.send(JSON.stringify({ type: 'hello', role: 'phone', device, page })); };
+  ws.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    queue = queue.then(() => onSignal(message)).catch((e) => console.error(e)); // keep the order
+  };
+  ws.onclose = ({ code }) => {
+    wsOpen = false;
+    if (code === 4001) return; // this phone has connected from another tab
+    wsRefused = code === 4002 ? 'зайнятий іншим телефоном' : null;
+    setTimeout(connect, 1000);
+  };
+}
+
+function signal(link, session, data) {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'signal', link, session, ...data }));
+}
+
+async function onSignal({ type, link, session, want, sdp, candidate }) {
+  if (type !== 'signal' || !running) return;
+  if (link === 'video' && want) return startVideo(session);
+  if (link === 'control' && sdp) return answerControl(session, sdp);
+  const target = link === 'video' ? video : control;
+  if (target?.session !== session) return;
+  if (sdp) await target.pc.setRemoteDescription(sdp);
+  else if (candidate) await target.pc.addIceCandidate(candidate);
+}
+
+// ── Screen ────────────────────────────────────────────────────────────────────
+let wakeLock = null;
+async function keepScreenOn() {
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.onrelease = () => { wakeLock = null; renderStatus(); };
+  } catch { wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (running && document.visibilityState === 'visible' && !wakeLock) keepScreenOn();
+});
+
+async function lockScreen() {
+  try {
+    await document.documentElement.requestFullscreen();
+    // Stay as mounted, otherwise a sharp turn in flight would rotate the video
+    await screen.orientation.lock(screen.orientation.type);
+  } catch { /* works without it too */ }
+}
+
+// ── Start and stop ────────────────────────────────────────────────────────────
+$('startButton').onclick = async () => {
+  $('startButton').disabled = true;
+  try {
+    await openCamera();
+  } catch (e) {
+    show('sCamera', e.name === 'NotAllowedError'
+      ? 'доступ заборонено, дозволь камеру в налаштуваннях сайту'
+      : `не запустилася: ${e.message}`, true);
+    $('startButton').disabled = false;
+    return;
+  }
+  running = true;
+  $('startButton').hidden = $('qualityLabel').hidden = true;
+  $('stopButton').hidden = false;
+  await lockScreen();
+  await keepScreenOn();
+  startSensors();
+  openKnownUsb();
+  connect();
+};
+
+$('stopButton').onclick = () => {
+  if (confirm('Зупинити? Відео і команди до дрона перервуться.')) location.reload();
+};
+
+function renderStatus() {
+  if (usb) {
+    const silent = performance.now() - usbHeardAt > 1000;
+    show('sUsb', silent ? 'кабель є, але плата мовчить: перевір прошивку' : 'підключено', silent);
+  } else show('sUsb', usbError ? `не підключено: ${usbError}` : 'не підключено', !!usbError);
+
+  $('usbButton').hidden = !!usb;
+
+  if (!running) return;
+  const linked = control?.channel?.readyState === 'open';
+  if (linked) show('sPc', commandRate ? `на зв'язку, ${commandRate} команд/с` : 'на зв\'язку, команд немає');
+  else show('sPc', wsRefused ?? (wsOpen ? 'з\'єднується' : 'не видно, перевір Wi-Fi і сервер на ПК'), !wsOpen);
+
+  if (gpsError) show('sGps', gpsError, true);
+  else show('sGps', gps ? `точність ${Math.round(gps.accuracy)} м` : 'шукає супутники');
+  show('sScreen', wakeLock ? 'не згасне' : 'може згаснути, вимкни автоблокування', !wakeLock);
+}
+
+setInterval(() => { if (running) sendReport(); }, 50);
+setInterval(() => { commandRate = commandCount; commandCount = 0; renderStatus(); measureVideoWork(); }, 1000);
+setInterval(() => { if (running) openKnownUsb(); }, 200);
+openKnownUsb();
+</script>
+</body>
+</html>

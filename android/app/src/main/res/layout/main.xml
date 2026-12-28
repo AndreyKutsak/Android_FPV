@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:id="@+id/content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fitsSystemWindows="true"
+        android:focusableInTouchMode="true"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:id="@+id/previewFrame"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="#000" />
+
+        <ScrollView
+            android:id="@+id/panel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <GridLayout
+                    android:id="@+id/status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:columnCount="2">
+                    <TextView style="@style/Label" android:text="Камера" />
+                    <TextView android:id="@+id/camera" style="@style/Value" />
+                    <TextView style="@style/Label" android:text="Комп\'ютер" />
+                    <TextView android:id="@+id/pc" style="@style/Value" />
+                    <TextView style="@style/Label" android:text="ESP32" />
+                    <TextView android:id="@+id/esp" style="@style/Value" />
+                    <TextView style="@style/Label" android:text="GPS" />
+                    <TextView android:id="@+id/gps" style="@style/Value" />
+                </GridLayout>
+
+                <LinearLayout
+                    android:id="@+id/settings"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:text="Boxer FPV"
+                        android:textColor="@color/ink"
+                        android:textSize="28sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="24dp"
+                        android:text="Закріпи телефон так, як він летітиме, і лише тоді натискай «Почати»: положення картинки фіксується на старті."
+                        android:textColor="@color/ink"
+                        android:textSize="16sp" />
+                    <TextView
+                        android:id="@+id/notice"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="24dp"
+                        android:text="Без камери почати не можна. Дозволь її в налаштуваннях телефона: Додатки, Boxer FPV, Дозволи."
+                        android:textColor="@color/alarm"
+                        android:textSize="16sp"
+                        android:visibility="gone" />
+                    <TextView style="@style/Label" android:labelFor="@+id/route" android:text="Зв\'язок з комп\'ютером" />
+                    <Spinner
+                        android:id="@+id/route"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginBottom="12dp" />
+                    <TextView style="@style/Label" android:labelFor="@+id/address" android:text="Адреса комп\'ютера" />
+                    <EditText
+                        android:id="@+id/address"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:hint="@string/address_wifi"
+                        android:importantForAutofill="no"
+                        android:inputType="textUri"
+                        android:minHeight="48dp" />
+                    <TextView
+                        android:id="@+id/internetNote"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Tailscale має бути ввімкнено і на телефоні, і на комп\'ютері."
+                        android:textColor="@color/ink_soft"
+                        android:textSize="14sp"
+                        android:visibility="gone" />
+                    <TextView style="@style/Label" android:layout_marginTop="12dp" android:labelFor="@+id/quality" android:text="Якість відео" />
+                    <Spinner
+                        android:id="@+id/quality"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp" />
+                </LinearLayout>
+
+                <Button android:id="@+id/start" style="@style/Button" android:text="Почати" />
+                <Button android:id="@+id/dark" style="@style/Button" android:text="Чорний екран" android:visibility="gone" />
+                <Button android:id="@+id/forget" style="@style/Button" android:text="Довіряти цьому комп\'ютеру" android:visibility="gone" />
+                <Button android:id="@+id/stop" style="@style/Button.Outline" android:text="Зупинити" android:visibility="gone" />
+            </LinearLayout>
+        </ScrollView>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/curtain"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000"
+        android:gravity="center"
+        android:text="@string/wake_hint"
+        android:textColor="#777"
+        android:textSize="18sp"
+        android:visibility="gone" />
+</FrameLayout>

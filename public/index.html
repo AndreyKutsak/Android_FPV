@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boxer FPV</title>
+<style>
+:root {
+  --lcd: #c9d2ce;       /* backlit Boxer screen */
+  --lcd-dim: #b3beb9;
+  --ink: #17211f;
+  --ink-soft: #4d5955;
+  --warn: #ffd23f;
+  --alarm: #ff5a4d;
+}
+* { box-sizing: border-box; margin: 0; }
+body {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: minmax(320px, 1fr) auto;
+  background: #000;
+  color: var(--ink);
+  font: 500 15px/1.3 Bahnschrift, 'Roboto Condensed', 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+[hidden] { display: none !important; }
+
+/* ── Video and OSD: white with a black outline, readable on any picture ── */
+#stage { position: relative; overflow: hidden; background: #000; container-type: size; }
+#video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#stage.stalled #video { filter: grayscale(1) brightness(.55); }
+
+#osd {
+  position: absolute; inset: 0; pointer-events: none;
+  color: #fff; font-weight: 600; font-size: clamp(15px, 2.9cqh, 26px); line-height: 1.25;
+  -webkit-text-stroke: .2em #000; paint-order: stroke fill;
+}
+#osd > div { position: absolute; }
+#osd .stale { opacity: .45; }
+#osd small { font-size: .72em; }
+.top-left     { top: 3cqh; left: 2cqw; }
+.top-right    { top: 3cqh; right: 2cqw; text-align: right; }
+.bottom-left  { bottom: 3cqh; left: 2cqw; }
+.speed, .height { top: 50%; transform: translateY(-50%); }
+.speed  { left: 24cqw; text-align: right; }
+.height { right: 24cqw; }
+.speed b, .height b { display: block; font-size: 1.7em; line-height: 1; }
+
+#osd svg { position: absolute; overflow: visible; stroke: #fff; fill: #fff; }
+#osd svg text { stroke: #000; stroke-width: 4; paint-order: stroke fill; -webkit-text-stroke: 0; font-size: 17px; text-anchor: middle; }
+.outline { stroke: #000; stroke-width: 8; stroke-linecap: square; }
+.stroke  { stroke-width: 4; }
+#tape    { top: 2cqh; left: 50%; width: min(420px, 38cqw); transform: translateX(-50%); }
+#horizon { top: 50%; left: 50%; width: 36cqh; transform: translate(-50%, -50%); }
+
+#alarms {
+  bottom: 9cqh; left: 0; right: 0; text-align: center;
+  font-size: 1.25em; color: var(--alarm);
+}
+#alarms .warn { color: var(--warn); }
+
+/* ── Phone instructions while there is no video ── */
+#guide {
+  position: absolute; inset: 0; display: grid; place-content: center; gap: 18px;
+  padding: 24px; color: #fff; font-size: 17px; overflow-y: auto;
+}
+#guide h1 { font-size: 30px; font-weight: 600; }
+#guide ol { padding-left: 1.3em; display: grid; gap: 10px; max-width: 62ch; }
+#guide .url { display: block; font-size: 24px; user-select: all; }
+#guide .url small { font-size: 15px; color: #a9b3af; user-select: none; }
+
+/* ── Transmitter strip ── */
+#radio { background: var(--lcd); padding: 12px 18px 16px; display: grid; gap: 12px; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+#chain { display: flex; flex-wrap: wrap; flex: 1; list-style: none; padding: 0; }
+#chain li { display: flex; align-items: center; }
+#chain li + li::before { content: ''; width: clamp(12px, 2.5vw, 40px); margin: 0 10px; border-top: 2px dashed var(--ink-soft); }
+#chain li.flow + li::before { border-top: 4px solid var(--ink); }
+#chain b { font-weight: 700; margin-right: 6px; }
+#chain li.bad span { background: var(--ink); color: var(--lcd); padding: 0 6px; border-radius: 2px; }
+
+#delays { order: 1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px 32px; }
+#delays dt { color: var(--ink-soft); }
+#delays dd { margin: 0; font-size: 20px; font-weight: 600; }
+#delays small { font-size: 14px; font-weight: 500; color: var(--ink-soft); }
+#delays .bad { background: var(--ink); color: var(--lcd); padding: 0 6px; border-radius: 2px; }
+#delays .bad small { color: var(--lcd-dim); }
+
+button {
+  min-height: 40px; padding: 0 16px; border: 2px solid var(--ink); border-radius: 4px;
+  background: transparent; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer;
+}
+button:hover { background: var(--lcd-dim); }
+button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+button[aria-pressed=true] { background: var(--ink); color: var(--lcd); }
+button:disabled { opacity: .45; cursor: default; }
+
+.inputs { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px 28px; align-items: center; }
+.inputs.off { opacity: .4; }
+.sticks { display: flex; gap: 10px; }
+.sticks svg { width: 104px; height: 104px; }
+.sticks rect { fill: none; stroke: var(--ink); stroke-width: 2; }
+.sticks line { stroke: var(--ink-soft); stroke-width: 1; }
+.sticks circle { fill: var(--ink); }
+
+#channels { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 6px 28px; }
+.channel { display: grid; grid-template-columns: 1.4em 1fr 3.4em 4.6em 3.4em; gap: 8px; align-items: center; text-align: right; }
+.track { position: relative; height: 10px; border: 1.5px solid var(--ink); }
+.track i { position: absolute; top: 0; bottom: 0; background: var(--ink); }
+.track::after { content: ''; position: absolute; left: 50%; top: -4px; bottom: -4px; border-left: 1.5px solid var(--ink); }
+
+#switches { display: grid; grid-template-columns: repeat(8, 30px) auto; gap: 5px; align-items: center; }
+#switches i { font-style: normal; text-align: center; line-height: 24px; border: 1.5px solid var(--ink-soft); border-radius: 3px; }
+#switches i.on { background: var(--ink); color: var(--lcd); border-color: var(--ink); }
+#switches span { padding-left: 6px; color: var(--ink-soft); }
+
+@media (max-width: 1100px) { .inputs { grid-template-columns: auto minmax(0, 1fr); } #switches { grid-column: 1 / -1; } }
+@media (max-width: 620px)  { .inputs { grid-template-columns: minmax(0, 1fr); } .speed { left: 6cqw; } .height { right: 6cqw; } }
+</style>
+</head>
+<body>
+
+<section id="stage">
+  <video id="video" muted autoplay playsinline></video>
+
+  <div id="osd" hidden>
+    <svg id="tape" viewBox="-180 0 360 48" aria-hidden="true">
+      <defs><clipPath id="tapeClip"><rect x="-180" y="-10" width="360" height="60"/></clipPath></defs>
+      <g clip-path="url(#tapeClip)"><g id="tapeMarks"></g></g>
+      <path d="M0 24 l-7 12 h14 z" style="stroke:#000;stroke-width:2"/>
+    </svg>
+    <svg id="horizon" viewBox="-100 -100 200 200" aria-hidden="true">
+      <g id="horizonLine">
+        <path class="outline" d="M-95 0H-32M32 0H95"/><path class="stroke" d="M-95 0H-32M32 0H95"/>
+      </g>
+      <path class="outline" d="M-14 0H-5M5 0H14M0 -9V-4"/><path class="stroke" d="M-14 0H-5M5 0H14M0 -9V-4"/>
+    </svg>
+    <div class="top-left" id="fc"></div>
+    <div class="top-right"><span id="upOsd"></span><br><span id="videoOsd"></span><br><span id="picture"></span><br><span id="phoneBattery"></span><br><span id="linkOsd"></span></div>
+    <div class="speed"  id="speedBox"><b id="speed"></b><small>км/год</small></div>
+    <div class="height" id="heightBox"><b id="height"></b><small>м від старту</small></div>
+    <div class="bottom-left" id="position"></div>
+    <div id="alarms" role="alert"></div>
+  </div>
+
+  <div id="guide">
+    <h1 id="guideTitle">Підключи телефон</h1>
+    <ol id="guideSteps">
+      <li>Під'єднай телефон до тієї ж мережі, що й цей комп'ютер, або ввімкни на обох Tailscale.</li>
+      <li>Якщо додатка Boxer FPV на телефоні ще немає, завантаж його з адреси <span id="urls"></span></li>
+      <li>З'єднай ESP32 з телефоном кабелем OTG і дозволь додатку доступ до USB.</li>
+      <li>Відкрий додаток і натисни «Почати». У спільній мережі він знайде комп'ютер сам.
+        <span id="internetStep">Через інтернет: вибери «Інтернет» і впиши адресу <b id="internetHost"></b>.</span></li>
+    </ol>
+  </div>
+</section>
+
+<section id="radio">
+  <div class="bar">
+    <ul id="chain" aria-label="Шлях команд">
+      <li id="nBoxer"><b>Пульт</b><span></span></li>
+      <li id="nPhone"><b>Телефон</b><span></span></li>
+      <li id="nEsp"><b>ESP32</b><span></span></li>
+      <li id="nFc"><b>Польотник</b><span></span></li>
+    </ul>
+    <dl id="delays">
+      <div><dt id="upName">Пульт → дрон</dt><dd id="up"></dd></div>
+      <div><dt>Дрон → ПК, відео</dt><dd id="videoDelay"></dd></div>
+      <div><dt id="downName">Дрон → ПК, телеметрія</dt><dd id="down"></dd></div>
+      <div><dt>Від стіка до картинки</dt><dd id="loopDelay"></dd></div>
+      <div><dt>Зв'язок за хвилину</dt><dd id="quality"></dd></div>
+    </dl>
+    <button id="controlButton" aria-pressed="false" disabled>Увімкнути керування</button>
+    <button id="fullButton">На весь екран</button>
+  </div>
+  <div class="inputs off" id="inputs">
+    <div class="sticks">
+      <svg viewBox="-60 -60 120 120" role="img" aria-label="Лівий стік"><rect x="-56" y="-56" width="112" height="112"/><line x1="-56" x2="56"/><line y1="-56" y2="56"/><circle id="stickL" r="8"/></svg>
+      <svg viewBox="-60 -60 120 120" role="img" aria-label="Правий стік"><rect x="-56" y="-56" width="112" height="112"/><line x1="-56" x2="56"/><line y1="-56" y2="56"/><circle id="stickR" r="8"/></svg>
+    </div>
+    <div id="channels"></div>
+    <div id="switches"></div>
+  </div>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function text(el, value) { if (el.textContent !== value) el.textContent = value; }
+
+// Channel order of the EdgeTX model: 1 aileron, 2 elevator, 3 throttle, 4 rudder
+const STICK_L = [3, 2]; // rudder, throttle
+const STICK_R = [0, 1]; // aileron, elevator
+
+// ── Static parts ──────────────────────────────────────────────────────────────
+$('channels').innerHTML = Array.from({ length: 8 }, (_, i) =>
+  `<div class="channel"><b>${i + 1}</b><div class="track"><i></i></div><span></span><span></span><span></span></div>`).join('');
+$('switches').innerHTML = [0, 8, 16].map((from) =>
+  Array.from({ length: 8 }, (_, i) => `<i>${from + i + 9}</i>`).join('') +
+  `<span>${from ? 'лише на екрані' : 'йдуть на дрон'}</span>`).join('');
+const channelRows = [...$('channels').children].map((row) => ({
+  fill: row.querySelector('i'), cells: [...row.querySelectorAll('span')],
+}));
+const switchCells = [...$('switches').querySelectorAll('i')];
+
+const TAPE_SCALE = 4; // units per degree
+const COMPASS = { 0: 'Пн', 90: 'Сх', 180: 'Пд', 270: 'Зх' };
+let marks = '';
+for (let deg = -60; deg <= 420; deg += 10) {
+  const named = (deg + 360) % 360, x = deg * TAPE_SCALE, long = named % 30 === 0;
+  const line = `M${x} 22V${long ? 12 : 17}`;
+  marks += `<path class="outline" d="${line}"/><path class="stroke" d="${line}"/>`;
+  if (long) marks += `<text x="${x}" y="6">${COMPASS[named] ?? named}</text>`;
+}
+$('tapeMarks').innerHTML = marks;
+
+// ── WebSocket ─────────────────────────────────────────────────────────────────
+let ws = null, state = null, stateAt = -Infinity, replaced = false;
+let queue = Promise.resolve();
+
+function connect() {
+  ws = new WebSocket(`ws://${location.hostname}:3001`);
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', role: 'viewer' }));
+  ws.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.type === 'state') { state = message; stateAt = performance.now(); render(); }
+    if (message.type === 'signal') queue = queue.then(() => onSignal(message)).catch((e) => console.error(e));
+    if (message.type === 'replaced') { replaced = true; closeVideo(); render(); }
+  };
+  ws.onclose = () => { if (!replaced) setTimeout(connect, 1000); };
+}
+function send(message) { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); }
+
+// ── Video ─────────────────────────────────────────────────────────────────────
+const video = $('video');
+// A new video link costs several round trips and starts blurred, so wait: the old one often recovers
+const STALL_MS = 700, DEAD_MS = 4000, RETRY_MS = 8000;
+let pc = null, session = 0, askedAt = -Infinity, phonePage = null;
+let frameAt = -Infinity, frames = [], stats = {};
+
+function closeVideo() { pc?.close(); pc = null; }
+
+// This page owns recovery: no frames for a while means asking the phone for a new link.
+function watchVideo() {
+  if (replaced || !state?.phone.online) return;
+  const now = performance.now();
+  const reloaded = state.phone.page !== phonePage;
+  const lost = pc?.connectionState === 'failed' || now - frameAt > DEAD_MS;
+  const dead = lost && now - askedAt > RETRY_MS;
+  if (!reloaded && !dead) return;
+  phonePage = state.phone.page;
+  askedAt = now;
+  session = Date.now();
+  send({ type: 'signal', link: 'video', session, want: true });
+}
+
+async function onSignal(message) {
+  if (message.link !== 'video' || message.session !== session) return;
+  if (message.sdp) {
+    closeVideo();
+    frames = [];
+    pc = new RTCPeerConnection();
+    pc.onicecandidate = (e) => {
+      if (e.candidate) send({ type: 'signal', link: 'video', session: message.session, candidate: e.candidate });
+    };
+    pc.ontrack = ({ receiver, streams }) => {
+      // Show every frame as soon as it is decoded instead of buffering for smoothness
+      receiver.jitterBufferTarget = 0;
+      receiver.playoutDelayHint = 0;
+      video.srcObject = streams[0];
+    };
+    await pc.setRemoteDescription(message.sdp);
+    await pc.setLocalDescription();
+    send({ type: 'signal', link: 'video', session: message.session, sdp: pc.localDescription });
+  } else if (message.candidate && pc) {
+    await pc.addIceCandidate(message.candidate);
+  }
+}
+
+function onFrame(now, frame) {
+  frameAt = performance.now();
+  if (frame.receiveTime) {
+    frames.push({ taken: frame.rtpTimestamp / 90, received: frame.receiveTime, shown: frame.expectedDisplayTime });
+    if (frames.length > 150) frames.shift();
+  }
+  video.requestVideoFrameCallback(onFrame);
+}
+video.requestVideoFrameCallback(onFrame);
+
+const median = (list) => [...list].sort((a, b) => a - b)[list.length >> 1];
+
+// From the camera handing over a frame to that frame on this screen. The browser's own
+// captureTime is tens of ms off, so add up what is measured exactly: work on the phone,
+// the way here (by our time stamps) and receiving → showing. `taken` runs on the phone's
+// clock with an unknown start, so it only tells which frames travelled slower than usual.
+function videoDelay() {
+  const work = state.report?.videoWork, way = state.latency.phone?.down.typical;
+  if (!frames.length || work == null || way === undefined || performance.now() - frameAt > STALL_MS) return null;
+  const usual = median(frames.map((f) => f.received - f.taken));
+  const all = frames.map((f) => work + way + (f.received - f.taken - usual) + (f.shown - f.received));
+  return { typical: median(all), worst: Math.max(...all) };
+}
+
+async function readStats() {
+  if (!pc) { stats = {}; frames = []; return; }
+  const next = {};
+  for (const s of (await pc.getStats()).values()) {
+    if (s.type === 'inbound-rtp' && s.kind === 'video') {
+      next.fps = s.framesPerSecond ?? 0;
+      next.bytes = s.bytesReceived; next.at = s.timestamp;
+      next.mbps = stats.at ? (s.bytesReceived - stats.bytes) * 8 / 1000 / (s.timestamp - stats.at) : 0;
+    }
+  }
+  stats = next;
+}
+
+// ── Render ────────────────────────────────────────────────────────────────────
+const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
+const seconds = (ms) => `${Math.max(1, Math.round(ms / 1000))} с`;
+const recent = (age, limit) => age !== null && age < limit;
+const BOXER_PROBLEM = {
+  absent: 'не підключено', busy: 'зайнятий іншою програмою',
+  silent: 'мовчить, перевір USB', format: 'вибери USB Joystick: Classic',
+};
+
+function node(id, value, { bad = false, flow = false } = {}) {
+  text($(id).lastElementChild, value);
+  $(id).classList.toggle('bad', bad);
+  $(id).classList.toggle('flow', flow);
+}
+
+function render() {
+  if (!state) return;
+  const now = performance.now();
+  const { boxer, control, phone, link, quality, report, bridge, fc } = state;
+  const server = now - stateAt < 1000;
+  const usb = report?.usb;
+  const reportFresh = link.alive && recent(report?.age ?? null, 1000);
+  const espAlive = recent(bridge.age, 1000);
+  const fcAlive = recent(fc.age, 2000);
+  const reaching = control.sending && espAlive && bridge.commandRate > 0;
+
+  // Chain
+  node('nBoxer', !server ? 'сервер не відповідає' : boxer.problem ? BOXER_PROBLEM[boxer.problem] : `${boxer.rate} разів/с`,
+    { bad: !server || !!boxer.problem, flow: control.sending });
+  node('nPhone', link.alive ? 'на зв\'язку' : phone.online ? 'з\'єднується' : 'не підключено',
+    { bad: !link.alive, flow: reaching });
+  node('nEsp', !link.alive || usb === 'none' ? 'не підключено' : usb === 'error' ? 'помилка USB, дивись на телефоні'
+    : !espAlive ? 'мовчить' : bridge.commandRate ? `${bridge.commandRate} команд/с` : 'чекає команд', { bad: !espAlive, flow: reaching });
+  node('nFc', fcAlive ? fc.mode ?? 'на зв\'язку' : 'телеметрії немає', { bad: !fcAlive });
+
+  // Control
+  const button = $('controlButton');
+  text(button, control.enabled ? 'Вимкнути керування' : 'Увімкнути керування');
+  button.setAttribute('aria-pressed', control.enabled);
+  button.disabled = !server || replaced || (!control.enabled && !!boxer.problem);
+
+  renderInputs(boxer);
+  renderOsd({ report, reportFresh, fc });
+
+  // Alarms, most important first
+  const frozen = now - frameAt;
+  const stalled = frozen > STALL_MS;
+  const alarms = [];
+  if (!server) alarms.push('Сервер на комп\'ютері не відповідає');
+  if (control.enabled && server) {
+    if (boxer.problem) alarms.push('Пульт не передає команди');
+    else if (!link.alive) alarms.push('Немає зв\'язку з телефоном');
+    else if (!espAlive) alarms.push('ESP32 не відповідає');
+    else if (quality?.late) alarms.push('Команди запізнюються, дрон їх відкидає');
+    else if (!reaching) alarms.push('Команди не доходять до дрона');
+  }
+  if (stalled) alarms.push(`Відео зупинилося ${seconds(frozen)} тому`);
+  if (link.alive && quality?.grade === 'bad' && !quality.late) alarms.push('Зв\'язок поганий');
+  if (reportFresh && report.screen === false) alarms.push('Екран телефона погас, затримка може зрости');
+  if (report?.battery && !report.battery.charging && report.battery.pct <= 10) alarms.push(`У телефона лишилося ${report.battery.pct}% заряду`);
+  text($('alarms'), alarms.slice(0, 2).join('. '));
+
+  // Stage
+  const seen = frameAt > 0;
+  $('stage').classList.toggle('stalled', stalled);
+  $('osd').hidden = replaced || !seen;
+  $('guide').hidden = seen && !replaced;
+  $('guideSteps').hidden = replaced || phone.online;
+  text($('guideTitle'), replaced ? 'Відео відкрито в іншій вкладці' : phone.online ? 'Телефон знайдено, чекаю на відео' : 'Підключи телефон');
+  const internet = phone.urls.find(({ name }) => /tailscale/i.test(name));
+  $('internetStep').hidden = !internet;
+  if (internet) text($('internetHost'), new URL(internet.url).hostname);
+  const urls = phone.urls.map(({ app, name }) => app + name).join();
+  if ($('urls').dataset.shown !== urls) {
+    $('urls').dataset.shown = urls;
+    $('urls').replaceChildren(...phone.urls.map(({ app, name }) => {
+      const line = document.createElement('span'), via = document.createElement('small');
+      line.className = 'url'; via.textContent = ` ${name}`; line.append(app, via);
+      return line;
+    }));
+  }
+}
+
+function renderInputs({ axes, buttons }) {
+  $('inputs').classList.toggle('off', !axes);
+  if (!axes) return;
+  axes.forEach((value, i) => {
+    const { fill, cells } = channelRows[i];
+    const part = Math.max(-1, Math.min(1, value / 1024)) * 50;
+    fill.style.left = `${50 + Math.min(0, part)}%`;
+    fill.style.width = `${Math.abs(part)}%`;
+    text(cells[0], signed(value));
+    text(cells[1], `${Math.round(1500 + value / 2)} мкс`);
+    text(cells[2], `${signed(Math.round(value / 10.24))}%`);
+  });
+  const place = (id, [x, y]) => $(id).setAttribute('transform', `translate(${axes[x] / 1024 * 46} ${-axes[y] / 1024 * 46})`);
+  place('stickL', STICK_L);
+  place('stickR', STICK_R);
+  buttons.forEach((on, i) => switchCells[i].classList.toggle('on', !!on));
+}
+
+const GRADE = { good: 'добрий', weak: 'слабкий', bad: 'летіти не можна', collecting: 'перевіряю' };
+
+function renderQuality({ quality, link, phone }) {
+  const known = quality && (link.alive || phone.online);
+  const main = known ? GRADE[quality.grade] : 'немає';
+  const { loss, outages, outageMs, late } = known ? quality : {};
+  const extra = !known ? '' : late ? ' команди запізнюються'
+    : ` втрати ${Math.round(loss * 100)}%, ${outages ? `обривів ${outages}, разом ${(outageMs / 1000).toFixed(1).replace('.', ',')} с` : 'без обривів'}`;
+  text($('linkOsd'), known && ['weak', 'bad'].includes(quality.grade) ? `Зв'язок:${extra}` : '');
+  if ($('quality').dataset.shown === main + extra) return;
+  $('quality').dataset.shown = main + extra;
+  $('quality').classList.toggle('bad', !!known && quality.grade === 'bad');
+  const small = document.createElement('small');
+  small.textContent = extra;
+  $('quality').replaceChildren(main, small);
+}
+
+// Commands and telemetry are timed by the server, video by the capture time of each frame.
+function renderDelays({ phone, drone }) {
+  const path = drone ?? phone; // without an ESP32 the way ends at the phone
+  const end = drone ? 'дрон' : 'телефон';
+  const picture = videoDelay();
+
+  const put = (id, delay, error) => {
+    const main = delay ? `${Math.round(delay.typical)} мс` : 'немає';
+    const extra = delay ? ` до ${Math.round(delay.worst)}${error === undefined ? '' : `, похибка ±${Math.ceil(error)}`}` : '';
+    if ($(id).dataset.shown === main + extra) return;
+    $(id).dataset.shown = main + extra;
+    const small = document.createElement('small');
+    small.textContent = extra;
+    $(id).replaceChildren(main, small);
+  };
+  text($('upName'), `Пульт → ${end}`);
+  text($('downName'), `${drone ? 'Дрон' : 'Телефон'} → ПК, телеметрія`);
+  put('up', path?.up, path?.error);
+  put('down', path?.down, path?.error);
+  put('videoDelay', picture);
+  put('loopDelay', path && picture && {
+    typical: path.up.typical + picture.typical, worst: path.up.worst + picture.worst,
+  });
+  text($('upOsd'), path ? `Пульт → ${end} ${Math.round(path.up.typical)} мс` : '');
+  text($('videoOsd'), picture ? `Дрон → екран ${Math.round(picture.typical)} мс` : '');
+}
+
+function renderOsd({ report, reportFresh, fc }) {
+  const { gps, attitude, battery } = report ?? {};
+  const gpsFresh = reportFresh && gps && gps.age < 5000;
+  for (const [id, n] of [['speed', gps?.kmh], ['height', gps?.height]]) {
+    $(id + 'Box').hidden = n == null;
+    $(id + 'Box').classList.toggle('stale', !gpsFresh);
+    if (n != null) text($(id), String(Math.round(n)));
+  }
+  text($('position'), !gps ? 'GPS шукає супутники'
+    : `${gps.lat.toFixed(5)}, ${gps.lon.toFixed(5)}, ±${Math.round(gps.accuracy)} м`);
+  $('position').classList.toggle('stale', !gpsFresh);
+
+  $('tape').style.display = $('horizon').style.display = attitude ? '' : 'none';
+  if (attitude) {
+    $('tape').classList.toggle('stale', !reportFresh);
+    $('horizon').classList.toggle('stale', !reportFresh);
+    $('tapeMarks').setAttribute('transform', `translate(${-attitude.heading * TAPE_SCALE} 0)`);
+    const shift = Math.max(-80, Math.min(80, attitude.pitch * 2));
+    $('horizonLine').setAttribute('transform', `rotate(${-attitude.roll}) translate(0 ${shift})`);
+  }
+
+  const drone = fc.battery
+    ? `Дрон ${fc.battery.volts.toFixed(1)} В, ${fc.battery.amps.toFixed(1)} А, ${fc.battery.mah} мАг` : 'Батарея дрона: немає даних';
+  text($('fc'), drone);
+  $('fc').classList.toggle('stale', !recent(fc.batteryAge, 3000));
+
+  text($('picture'), stats.at ? `${Math.round(stats.fps)} кадрів/с, ${stats.mbps.toFixed(1)} Мбіт/с` : '');
+  text($('phoneBattery'), battery ? `Телефон ${battery.pct}%` : '');
+  $('phoneBattery').classList.toggle('stale', !reportFresh);
+}
+
+// ── Actions ───────────────────────────────────────────────────────────────────
+$('controlButton').onclick = () => {
+  const { enabled } = state.control;
+  if (enabled && !confirm('Вимкнути керування? Польотний контролер втратить сигнал і виконає failsafe.')) return;
+  send({ type: 'control', enabled: !enabled });
+};
+function toggleFull() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else $('stage').requestFullscreen();
+}
+$('fullButton').onclick = toggleFull;
+$('stage').ondblclick = toggleFull;
+
+setInterval(watchVideo, 200);
+setInterval(readStats, 1000);
+setInterval(() => { if (state) { renderDelays(state.latency); renderQuality(state); } }, 500);
+setInterval(render, 250); // keeps ages and alarms moving when the server is silent
+connect();
+</script>
+</body>
+</html>

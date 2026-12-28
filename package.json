@@ -1,0 +1,17 @@
+{
+  "name": "boxer-hid-server",
+  "version": "1.0.0",
+  "description": "Radiomaster Boxer → phone → ESP32 → flight controller, with low-latency video back",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "list-devices": "node list-devices.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "node-datachannel": "^0.33.7",
+    "node-hid": "^3.1.0",
+    "selfsigned": "^5.5.0",
+    "ws": "^8.18.0"
+  }
+}
