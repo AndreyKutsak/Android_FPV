@@ -9,6 +9,7 @@ const WebSocket  = require('ws');
 const selfsigned = require('selfsigned');
 const crsf = require('./lib/crsf');
 const { Boxer, toChannels } = require('./lib/boxer');
+const { RadioLog } = require('./lib/radio-log');
 const { PhoneLink } = require('./lib/phone-link');
 const { LatencyMeter, MicrosClock } = require('./lib/latency');
 
@@ -18,6 +19,7 @@ const HTTPS_PORT = 3443; // phone: app or page over HTTPS + WebSocket; the same 
 
 const CERT_DIR = path.join(__dirname, 'certs');
 const APK = path.join(__dirname, 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
+const LOG_DIR = path.join(__dirname, 'logs');
 const COMMAND_MIN_GAP_MS = 6;
 const STATE_MS = 40;
 
@@ -102,6 +104,9 @@ boxer.on('input', (input) => {
   if (!control.enabled || !link.alive || now - control.sentAt < COMMAND_MIN_GAP_MS) return;
   if (link.send(crsf.encodeChannels(toChannels(input)))) control.sentAt = now;
 });
+
+// After the handler above, so that a command leaves before its row is written
+new RadioLog(boxer, LOG_DIR);
 
 // While no commands are flowing, bare stamps keep measuring the delay
 setInterval(() => { if (link.alive && ago(control.sentAt) > 100) link.send(); }, 50);
